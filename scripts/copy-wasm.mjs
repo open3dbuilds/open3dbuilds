@@ -8,14 +8,19 @@ fs.mkdirSync(outDir, { recursive: true });
 const copies = [
   ["node_modules/replicad-opencascadejs/src/replicad_single.wasm", "replicad_single.wasm"],
   ["node_modules/manifold-3d/manifold.wasm", "manifold.wasm"],
+  ["node_modules/mujoco-js/dist/mujoco_wasm.js", "mujoco_wasm.js"],
 ];
 
 for (const [srcRel, destName] of copies) {
   const src = path.join(root, srcRel);
   const dest = path.join(outDir, destName);
   if (fs.existsSync(src)) {
-    fs.copyFileSync(src, dest);
-    console.log(`[copy-wasm] Copied ${destName} (${(fs.statSync(dest).size / 1024 / 1024).toFixed(2)} MB)`);
+    const srcStat = fs.statSync(src);
+    const destStat = fs.existsSync(dest) ? fs.statSync(dest) : null;
+    if (!destStat || destStat.size !== srcStat.size || destStat.mtimeMs < srcStat.mtimeMs) {
+      fs.copyFileSync(src, dest);
+      console.log(`[copy-wasm] Copied ${destName} (${(srcStat.size / 1024 / 1024).toFixed(2)} MB)`);
+    }
   } else {
     console.warn(`[copy-wasm] Missing ${srcRel}`);
   }

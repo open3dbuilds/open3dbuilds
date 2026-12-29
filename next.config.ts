@@ -1,8 +1,34 @@
 import path from "node:path";
 import type { NextConfig } from "next";
 
+// Node.js built-ins referenced inside Emscripten WASM loaders (replicad,
+// replicad-opencascadejs, manifold-3d, mujoco-js) behind `ENVIRONMENT_IS_NODE`
+// runtime guards. Browser & Web Worker bundles must stub them out under both
+// Turbopack (`pnpm dev`) and webpack (`pnpm build`).
+const NODE_BUILTIN_FALLBACKS = [
+  "fs",
+  "path",
+  "crypto",
+  "module",
+  "url",
+  "worker_threads",
+  "perf_hooks",
+] as const;
+
+const TURBOPACK_EMPTY_STUB = "./src/lib/turbopack-empty.ts";
+
+const turbopackResolveAlias: Record<string, { browser: string }> = Object.fromEntries(
+  NODE_BUILTIN_FALLBACKS.flatMap((mod) => [
+    [mod, { browser: TURBOPACK_EMPTY_STUB }],
+    [`node:${mod}`, { browser: TURBOPACK_EMPTY_STUB }],
+  ]),
+);
+
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  turbopack: {
+    resolveAlias: turbopackResolveAlias,
+  },
   // Images are served through the optimizer so the four example thumbnails are delivered as
   // AVIF/WebP at the size each breakpoint actually requests.
   images: {
@@ -64,13 +90,7 @@ const nextConfig: NextConfig = {
       );
       config.resolve.fallback = {
         ...config.resolve.fallback,
-        fs: false,
-        path: false,
-        crypto: false,
-        module: false,
-        url: false,
-        worker_threads: false,
-        perf_hooks: false,
+        ...Object.fromEntries(NODE_BUILTIN_FALLBACKS.map((mod) => [mod, false])),
       };
     }
     return config;

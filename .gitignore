@@ -10,6 +10,7 @@ out/
 public/assets/local-overrides/*
 !public/assets/local-overrides/.gitkeep
 public/wasm/*.wasm
+public/wasm/mujoco_wasm.js
 
 # Build / test artifacts
 *.tsbuildinfo

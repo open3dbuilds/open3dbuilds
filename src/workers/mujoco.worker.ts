@@ -389,7 +389,13 @@ async function tryBootMujocoWasm(): Promise<MujocoModule | null> {
   if (mujocoBooting) return mujocoBooting;
   mujocoBooting = (async () => {
     try {
-      const mod = await import("mujoco-js");
+      // Load the self-contained 11 MB Emscripten ESM bundle directly from /wasm/ at runtime
+      // rather than bundling it through Turbopack/webpack (which otherwise chokes Next.js's
+      // babel-code-frame RegExp highlighter on the inline base64 WASM literal).
+      const origin = typeof self !== "undefined" && self.location ? self.location.origin : "";
+      const mujocoUrl =
+        origin && origin !== "null" ? `${origin}/wasm/mujoco_wasm.js` : "/wasm/mujoco_wasm.js";
+      const mod = await import(/* webpackIgnore: true */ /* turbopackIgnore: true */ mujocoUrl);
       const loadMujoco = (mod as unknown as { default: () => Promise<MujocoModule> }).default;
       if (typeof loadMujoco === "function") {
         const mj = await loadMujoco();

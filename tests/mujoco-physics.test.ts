@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { describe, it } from "node:test";
 import { MujocoWorld, type MujocoModule } from "@/lib/physics/mujoco-sim";
 
@@ -90,5 +92,27 @@ describe("Real MuJoCo WASM mj_step solver", () => {
     } finally {
       world.dispose();
     }
+  });
+
+  it("loads mujoco_wasm.js from /wasm/ at runtime and configures Turbopack Node built-in stubs", () => {
+    const root = process.cwd();
+    const workerSrc = fs.readFileSync(path.join(root, "src/workers/mujoco.worker.ts"), "utf8");
+    assert.equal(
+      /import\(\s*["']mujoco-js["']\s*\)/.test(workerSrc),
+      false,
+      "mujoco.worker.ts must not bundle the 11 MB mujoco-js file through Turbopack/webpack",
+    );
+    assert.match(workerSrc, /\/wasm\/mujoco_wasm\.js/);
+
+    const copyScript = fs.readFileSync(path.join(root, "scripts/copy-wasm.mjs"), "utf8");
+    assert.match(copyScript, /mujoco_wasm\.js/);
+    assert.equal(
+      fs.existsSync(path.join(root, "public/wasm/mujoco_wasm.js")),
+      true,
+      "public/wasm/mujoco_wasm.js must be staged by scripts/copy-wasm.mjs",
+    );
+
+    const nextConfigSrc = fs.readFileSync(path.join(root, "next.config.ts"), "utf8");
+    assert.match(nextConfigSrc, /turbopack:\s*\{[\s\S]*resolveAlias/);
   });
 });
