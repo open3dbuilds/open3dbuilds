@@ -15,6 +15,7 @@ import {
   worldMeshToManifold,
   type OverlapManifoldApi,
 } from "@/lib/kernel/overlap-exact";
+import { classifyRevolveProfile } from "@/lib/kernel/custom-grouping";
 import { computeFeatureDigest } from "@/lib/importers/feature-digest";
 import { SHOWCASE_ASSEMBLIES } from "@/lib/kernel/showcase-assemblies";
 import { SHOWCASE_CARDS } from "@/lib/kernel/showcase-cards";
@@ -556,6 +557,60 @@ describe("Manifold-3D custom CSG kernel", () => {
     assert.ok(
       Math.abs(cupRes.parts[0].volumeMm3 - expectedCupVol) < 1200,
       `Circular extrude_polygon shell volume ${cupRes.parts[0].volumeMm3.toFixed(1)} drifted from ~${expectedCupVol.toFixed(1)} mm³`,
+    );
+  });
+
+  it("keeps closed off-axis revolve_profile rings hollow regardless of starting corner or winding", () => {
+    const corners: Array<[number, number]> = [
+      [4.2, 0],
+      [10, 0],
+      [10, 12],
+      [4.2, 12],
+    ];
+    const orderings: Array<Array<[number, number]>> = [];
+    for (let start = 0; start < 4; start++) {
+      const fwd = Array.from({ length: 4 }, (_, i) => corners[(start + i) % 4]);
+      const rev = [...fwd].reverse();
+      orderings.push(fwd, rev);
+    }
+
+    const expectedHollowVol = Math.PI * (10 * 10 - 4.2 * 4.2) * 12; // ~3105 mm³
+    for (const profile2d of orderings) {
+      assert.equal(classifyRevolveProfile(profile2d, 1)?.mode, "closed_off_axis");
+      const spec: CustomAssemblySpec = {
+        id: "spacer-ring",
+        title: "Spacer Ring",
+        description: "20 mm OD, 8.4 mm ID, 12 mm tall ring",
+        primitives: [
+          {
+            id: "ring",
+            name: "Ring",
+            kind: "revolve_profile",
+            operation: "add",
+            position: [0, 0, 6],
+            size: [20, 20, 12],
+            profile2d,
+            colorHex: "#c4694b",
+          },
+        ],
+      };
+      const built = buildCustomAssembly(spec, { scale: 1 }, {}, "standard", mApi);
+      assert.equal(built.parts.length, 1);
+      assert.equal(built.parts[0].isWatertight, true);
+      assert.ok(
+        Math.abs(built.parts[0].volumeMm3 - expectedHollowVol) < 60,
+        `Expected hollow ring ~${expectedHollowVol.toFixed(0)} mm³ for ${JSON.stringify(profile2d)}, got ${built.parts[0].volumeMm3.toFixed(1)}`,
+      );
+    }
+
+    // Open solid silhouettes (stepped bushing & chamfered solid cylinder) must stay open_solid
+    assert.equal(
+      classifyRevolveProfile([[15, 0], [15, 6], [9, 6], [9, 20]], 1)?.mode,
+      "open_solid",
+    );
+    assert.equal(
+      classifyRevolveProfile([[9.6, 0], [10, 0.4], [10, 11.6], [9.6, 12]], 1)?.mode,
+      "open_solid",
     );
   });
 });

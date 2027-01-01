@@ -208,6 +208,46 @@ describe("STEP B-Rep & Faceted Exporters (verified in OpenCASCADE)", () => {
       () => exportCustomSpecToAnalyticStep(replicad, hollowVase, { scale: 1 }, previewVolMm3 * 3),
       /diverged/i,
     );
+
+    // A 4-corner ring starting at the inner bottom corner must also export hollow (not a solid disc)
+    const innerBottomRing: CustomAssemblySpec = {
+      id: "spacer-ring",
+      title: "Spacer Ring",
+      description: "20 mm OD, 8.4 mm ID, 12 mm tall ring starting at inner bottom corner",
+      primitives: [
+        {
+          id: "ring",
+          name: "Ring",
+          kind: "revolve_profile",
+          operation: "add",
+          position: [0, 0, 6],
+          size: [20, 20, 12],
+          profile2d: [
+            [4.2, 0],
+            [10, 0],
+            [10, 12],
+            [4.2, 12],
+          ],
+          colorHex: "#c4694b",
+        },
+      ],
+    };
+    const ringPreview = buildCustomAssembly(innerBottomRing, { scale: 1 }, {}, "standard", mApi);
+    const ringVol = ringPreview.parts[0].volumeMm3;
+    const expectedRingVol = Math.PI * (10 * 10 - 4.2 * 4.2) * 12; // ~3105 mm³ (solid would be ~3770)
+    assert.ok(Math.abs(ringVol - expectedRingVol) < 60, `Expected hollow ring preview ~3105 mm³, got ${ringVol}`);
+
+    const ringStep = await exportCustomSpecToAnalyticStep(replicad, innerBottomRing, { scale: 1 }, ringVol);
+    assert.ok(
+      ringStep.volumeMm3 && Math.abs(ringStep.volumeMm3 - expectedRingVol) / expectedRingVol < 0.04,
+      `Expected hollow ring STEP ~3105 mm³, got ${ringStep.volumeMm3}`,
+    );
+    const ringReimported = await replicad.importSTEP(new Blob([ringStep.bytes.slice()], { type: "application/step" }));
+    const ringOcctVol = meshVolumeMm3(ringReimported.mesh({ tolerance: 0.1, angularTolerance: 10 }));
+    assert.ok(
+      Math.abs(ringOcctVol - expectedRingVol) / expectedRingVol < 0.02,
+      `Re-imported hollow ring STEP vol ${ringOcctVol.toFixed(1)} mm³ drifted from ~${expectedRingVol.toFixed(1)} mm³`,
+    );
   });
 
   it("exports connected-shell coplanar-merged AP242 STEP with exact OCCT volume parity across showcases", async () => {

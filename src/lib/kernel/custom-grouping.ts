@@ -345,6 +345,23 @@ export function classifyRevolveProfile(
   }
   const hasZReversal = sawUp && sawDown;
 
+  // Also recognize closed off-axis rings whose implied closing edge is the only return leg in Z
+  // (e.g. a 4+ corner ring starting at any corner with flat horizontal bottom and top edges).
+  let hasOppositeHorizontalCaps = false;
+  if (pts.length >= 4) {
+    const firstDr = pts[1][0] - pts[0][0];
+    const firstDz = pts[1][1] - pts[0][1];
+    const lastDr = endPt[0] - pts[pts.length - 2][0];
+    const lastDz = endPt[1] - pts[pts.length - 2][1];
+    const isHorizontalCap = (dr: number, dz: number) =>
+      Math.abs(dr) > 0.25 && Math.abs(dz) <= 0.05 && Math.abs(dz) < Math.abs(dr) * 0.1;
+    hasOppositeHorizontalCaps =
+      isHorizontalCap(firstDr, firstDz) &&
+      isHorizontalCap(lastDr, lastDz) &&
+      firstDr * lastDr < 0 &&
+      Math.abs(endPt[1] - first[1]) > 0.25;
+  }
+
   // Case 1: Both endpoints lie on the Z axis (e.g. hollow cup with solid bottom touching r=0)
   if (startsOnAxis && endsOnAxis && pts.length >= 3) {
     const snapped = pts.map(([r, z], idx): [number, number] => [
@@ -355,7 +372,12 @@ export function classifyRevolveProfile(
   }
 
   // Case 2: Self-closed or folding wall loop whose endpoints stay off-axis (hollow vase/ring)
-  if (pts.length >= 3 && !startsOnAxis && !endsOnAxis && (endpointsClose || hasZReversal)) {
+  if (
+    pts.length >= 3 &&
+    !startsOnAxis &&
+    !endsOnAxis &&
+    (endpointsClose || hasZReversal || hasOppositeHorizontalCaps)
+  ) {
     const clamped = pts.map(([r, z]): [number, number] => [Math.max(0.1, r), z]);
     return { mode: "closed_off_axis", points: clamped };
   }
