@@ -41,6 +41,46 @@ describe("L1 incremental JSON patch, Q&A intent routing & semantic mesh picking"
     assert.equal(res.spec.primitives[2].id, "rib");
   });
 
+  it("reconciles sizeExpr and positionExpr when an assemblyPatch changes numeric dimensions without new expressions", () => {
+    const base: CustomAssemblySpec = {
+      id: "param-plate",
+      title: "Plate",
+      description: "Parametric plate",
+      params: [
+        { key: "width", label: "Width", value: 30, min: 10, max: 100, step: 1, unit: "mm" },
+        { key: "height", label: "Height", value: 50, min: 10, max: 100, step: 1, unit: "mm" },
+      ],
+      primitives: [
+        {
+          id: "wall",
+          name: "Wall",
+          kind: "box",
+          position: [0, 0, 25],
+          positionExpr: ["0", "0", "height / 2"],
+          size: [4, 30, 50],
+          sizeExpr: ["4", "width", "height"],
+          colorHex: "#4b79b5",
+        },
+      ],
+    };
+
+    // Case A: patch changes Z size & position without updating params -> stale height expr is replaced on Z while width expr survives
+    const patched = applyAssemblyPatch(base, {
+      update: [{ id: "wall", size: [4, 30, 60], position: [0, 0, 30] }],
+    });
+    assert.deepEqual(patched.spec.primitives[0].sizeExpr, ["4", "width", "60"]);
+    assert.equal(patched.spec.primitives[0].positionExpr, undefined);
+
+    // Case B: patch changes Z size alongside liveParams height=60 -> symbolic sizeExpr stays live
+    const patchedWithParams = applyAssemblyPatch(
+      base,
+      { update: [{ id: "wall", size: [4, 30, 60], position: [0, 0, 30] }] },
+      { width: 30, height: 60 },
+    );
+    assert.deepEqual(patchedWithParams.spec.primitives[0].sizeExpr, ["4", "width", "height"]);
+    assert.deepEqual(patchedWithParams.spec.primitives[0].positionExpr, ["0", "0", "height / 2"]);
+  });
+
   it("routes read-only engineering questions to qa mode without triggering CAD rebuilds", () => {
     assert.equal(classifyChatMode("What is the clearance around the bore?", true), "qa");
     assert.equal(classifyChatMode("How much filament will this use?", true), "qa");

@@ -1206,6 +1206,27 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   patchParams: (patch, commitTitle) => {
     const st = get();
     const nextParams = { ...st.params, ...patch };
+    const nextParamDefs = st.paramDefs.map((d) => {
+      const v = patch[d.key];
+      if (typeof v === "number" && Number.isFinite(v)) {
+        return { ...d, value: v, min: Math.min(d.min, v), max: Math.max(d.max, v) };
+      }
+      return d;
+    });
+    const nextCustomSpec = st.customSpec?.params
+      ? {
+          ...st.customSpec,
+          params: st.customSpec.params.map((d) => {
+            const v = patch[d.key];
+            if (typeof v === "number" && Number.isFinite(v)) {
+              return { ...d, value: v, min: Math.min(d.min, v), max: Math.max(d.max, v) };
+            }
+            return d;
+          }),
+        }
+      : st.customSpec;
+    const nextUserEdited = { ...st.userEditedParams };
+    for (const k of Object.keys(patch)) delete nextUserEdited[k];
     const nextUndo = pushUndoSnapshot(
       st.undoState,
       {
@@ -1221,6 +1242,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     );
     set({
       params: nextParams,
+      paramDefs: nextParamDefs,
+      customSpec: nextCustomSpec,
+      userEditedParams: nextUserEdited,
       comparingVersion: null,
       undoState: nextUndo,
       hasUnsavedDraft: nextUndo.hasUnsavedDraft,
@@ -1239,7 +1263,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
         st.parts,
         st.instances,
         st.totalMassGrams,
-        st.customSpec,
+        nextCustomSpec,
       );
       set({
         versions: [...st.versions, snap],

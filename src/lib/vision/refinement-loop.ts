@@ -905,26 +905,41 @@ export async function runMultimodalRefinementLoop(
         );
       }
 
+      const paramUpdates = authorData.paramUpdates ?? {};
+
       // Apply surgical JSON patch if CAD Author returned `assemblyPatch` instead of a full rewrite
       let resolvedCustomAssembly: CustomAssemblySpec | undefined = authorData.customAssembly;
       if (!resolvedCustomAssembly && authorData.assemblyPatch && currentState.customSpec) {
-        const patched = applyAssemblyPatch(currentState.customSpec, authorData.assemblyPatch);
+        const nextVars: Record<string, number> = { ...prevParams };
+        for (const [k, v] of Object.entries(paramUpdates)) {
+          if (typeof v === "number" && Number.isFinite(v)) nextVars[k] = v;
+        }
+        const patched = applyAssemblyPatch(currentState.customSpec, authorData.assemblyPatch, nextVars);
         if (patched.appliedCount > 0) {
           resolvedCustomAssembly = patched.spec;
         }
       }
 
-      // Preserve user-tweaked slider values across AI rebuilds whenever a parameter key & range
+      // Apply explicit `paramUpdates` into `resolvedCustomAssembly.params` and preserve
+      // user-tweaked slider values across AI rebuilds whenever a parameter key & range
       // remained unchanged and the AI did not explicitly override it in `paramUpdates`.
-      if (resolvedCustomAssembly?.params && !isFreshBuildRound1) {
+      if (resolvedCustomAssembly?.params) {
         const userEdited = currentState.userEditedParams;
-        const explicitUpdates = authorData.paramUpdates ?? {};
         resolvedCustomAssembly = {
           ...resolvedCustomAssembly,
           params: resolvedCustomAssembly.params.map((pDef) => {
+            const explicitVal = paramUpdates[pDef.key];
+            if (typeof explicitVal === "number" && Number.isFinite(explicitVal)) {
+              return {
+                ...pDef,
+                value: explicitVal,
+                min: Math.min(pDef.min, explicitVal),
+                max: Math.max(pDef.max, explicitVal),
+              };
+            }
             if (
+              !isFreshBuildRound1 &&
               userEdited[pDef.key] &&
-              explicitUpdates[pDef.key] === undefined &&
               typeof prevParams[pDef.key] === "number" &&
               prevParams[pDef.key] >= pDef.min &&
               prevParams[pDef.key] <= pDef.max
@@ -955,7 +970,6 @@ export async function runMultimodalRefinementLoop(
       const customChanged = Boolean(
         resolvedCustomAssembly && (isFreshBuildRound1 || nextCustomJson !== prevCustomSpecJson),
       );
-      const paramUpdates = authorData.paramUpdates ?? {};
       const paramsChanged = Object.entries(paramUpdates).some(
         ([k, v]) => typeof v === "number" && Number.isFinite(v) && Math.abs((prevParams[k] ?? NaN) - v) > 1e-6,
       );
@@ -1001,6 +1015,25 @@ export async function runMultimodalRefinementLoop(
         useWorkbenchStore
           .getState()
           .setCustomAssembly(resolvedCustomAssembly, { preserveVersions: hadExistingVersion || round > 1 });
+        // Ensure explicit `paramUpdates` also win over prior user-dragged slider state or
+        // implicit params like `scale` that may not appear in `resolvedCustomAssembly.params`.
+        const appliedNow = useWorkbenchStore.getState().params;
+        const remainingParamUpdates: Record<string, number> = {};
+        for (const [k, v] of Object.entries(paramUpdates)) {
+          if (typeof v === "number" && Number.isFinite(v) && Math.abs((appliedNow[k] ?? NaN) - v) > 1e-6) {
+            remainingParamUpdates[k] = v;
+          }
+        }
+        if (Object.keys(remainingParamUpdates).length > 0) {
+          useWorkbenchStore.setState((s) => {
+            const nextUserEdited = { ...s.userEditedParams };
+            for (const k of Object.keys(remainingParamUpdates)) delete nextUserEdited[k];
+            return {
+              params: { ...s.params, ...remainingParamUpdates },
+              userEditedParams: nextUserEdited,
+            };
+          });
+        }
       } else if (paramsChanged) {
         useWorkbenchStore.getState().patchParams(paramUpdates);
       }

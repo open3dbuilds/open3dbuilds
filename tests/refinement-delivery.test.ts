@@ -10,6 +10,7 @@ import { sanitizeAiError } from "@/lib/ai/error-sanitize";
 import { VisionCritiqueSchema } from "@/lib/ai/schemas";
 import { PROVIDER_PRESETS } from "@/lib/ai/providers-catalog";
 import { isStaleBuildError } from "@/lib/crash-report";
+import { expandCustomSpec } from "@/lib/kernel/custom-grouping";
 import { getCadKernelSupervisor } from "@/lib/kernel/supervisor";
 import { runMultimodalRefinementLoop } from "@/lib/vision/refinement-loop";
 import { useWorkbenchStore } from "@/stores/useWorkbenchStore";
@@ -207,6 +208,115 @@ describe("AI refinement delivery", () => {
     await runMultimodalRefinementLoop("make it taller", []);
     assert.deepEqual(state().suppressedFeatures, { p0: true });
     assert.equal(state().versions.length, 1);
+  });
+
+  it("applies paramUpdates together with assemblyPatch or customAssembly, and honors patched size over stale sizeExpr", async () => {
+    const parametricPlate = (): CustomAssemblySpec => ({
+      id: "plate-1",
+      title: "Plate",
+      description: "Parametric plate",
+      params: [{ key: "height", label: "Height", value: 50, min: 20, max: 100, step: 1, unit: "mm" }],
+      primitives: [
+        {
+          id: "wall",
+          name: "Wall",
+          kind: "box",
+          operation: "add",
+          position: [0, 0, 25],
+          positionExpr: ["0", "0", "height / 2"],
+          size: [4, 30, 50],
+          sizeExpr: ["4", "30", "height"],
+          colorHex: "#9caf88",
+        },
+      ],
+    });
+
+    const mockReply = (reply: Record<string, unknown>) => {
+      const json = (body: unknown, status = 200) =>
+        new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/vision/critique")) return json({ skipped: true });
+        return json({
+          summary: "Increased height to 60 mm.",
+          changeTitle: "Taller plate",
+          changeReason: "Requested",
+          ...reply,
+        });
+      }) as typeof fetch;
+    };
+
+    const seedPlate = () => {
+      useWorkbenchStore.getState().setCustomAssembly(parametricPlate());
+      return supervisor
+        .build({
+          assemblyId: "custom",
+          params: state().params,
+          suppressedFeatures: {},
+          customSpec: state().customSpec,
+          quality: "standard",
+        })
+        .then((res) => useWorkbenchStore.getState().setBuildResult(res));
+    };
+
+    const evaluatedHeight = () => {
+      const st = state();
+      return expandCustomSpec(st.customSpec!, st.params)[0].size[2];
+    };
+
+    // 1. paramUpdates + assemblyPatch (with sizeExpr still referencing height)
+    await seedPlate();
+    mockReply({
+      paramUpdates: { height: 60 },
+      assemblyPatch: { update: [{ id: "wall", size: [4, 30, 60], sizeExpr: ["4", "30", "height"] }] },
+    });
+    await runMultimodalRefinementLoop("Make it 60 mm tall", []);
+    assert.equal(state().params.height, 60);
+    assert.equal(evaluatedHeight(), 60);
+
+    // 2. paramUpdates + customAssembly (whose params still had old height=50)
+    await seedPlate();
+    const staleCustom = parametricPlate();
+    staleCustom.primitives[0].size = [4, 30, 60];
+    mockReply({
+      paramUpdates: { height: 60 },
+      customAssembly: staleCustom,
+    });
+    await runMultimodalRefinementLoop("Make it 60 mm tall", []);
+    assert.equal(state().params.height, 60);
+    assert.equal(evaluatedHeight(), 60);
+
+    // 3. assemblyPatch with new numeric size while primitive still has old sizeExpr
+    await seedPlate();
+    mockReply({
+      assemblyPatch: { update: [{ id: "wall", size: [4, 30, 60] }] },
+    });
+    await runMultimodalRefinementLoop("Make it 60 mm tall", []);
+    assert.equal(evaluatedHeight(), 60);
+
+    // 4. paramUpdates-only followed by a subsequent assemblyPatch keeps the updated param
+    await seedPlate();
+    mockReply({ paramUpdates: { height: 60 } });
+    await runMultimodalRefinementLoop("Make it 60 mm tall", []);
+    assert.equal(state().params.height, 60);
+    mockReply({
+      assemblyPatch: {
+        add: [
+          {
+            id: "boss",
+            name: "Boss",
+            kind: "cylinder",
+            operation: "add",
+            position: [0, 0, 5],
+            size: [8, 8, 10],
+            colorHex: "#9caf88",
+          },
+        ],
+      },
+    });
+    await runMultimodalRefinementLoop("Add a boss", []);
+    assert.equal(state().params.height, 60);
+    assert.equal(evaluatedHeight(), 60);
   });
 });
 
